@@ -1,0 +1,8 @@
+[package]
+name = "dimension"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+avian3d = { version = "0.7.0", features = ["debug-plugin"] }
+bevy = "0.19.1"
