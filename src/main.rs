@@ -20,9 +20,10 @@ fn main() {
             PhysicsPlugins::default(),
             PhysicsDebugPlugin,
         ))
-        .add_systems(Startup, (spawn_view_model, spawn_world_model, spawn_text))
+        .add_systems(Startup, (spawn_view_model, spawn_world_model))
         .add_systems(Update, (look_player, grab_cursor, interact_with_cube))
         .add_systems(FixedUpdate, player_movement)
+        .init_resource::<ActiveDimension>()
         .run();
 }
 
@@ -69,6 +70,19 @@ struct Cube;
 
 #[derive(Component, Debug)]
 struct InteractionPrompt;
+
+#[derive(Component, Debug)]
+struct DimensionHud;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Dimension {
+    #[default]
+    Reality,
+    Architecturale,
+}
+
+#[derive(Resource, Default)]
+struct ActiveDimension(Dimension);
 
 const GRAVITY: f32 = 20.0;
 
@@ -153,20 +167,29 @@ fn spawn_world_model(
         MeshMaterial3d(cube_material.clone()),
         Transform::from_xyz(0.0, 0.25, -3.0),
     ));
-}
 
-fn spawn_text(mut commands: Commands) {
-    commands
-        .spawn(Node {
+    commands.spawn((
+        InteractionPrompt,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(12),
+            right: px(12),
+            display: Display::None,
+            ..default()
+        },
+        Text::new(""),
+    ));
+
+    commands.spawn((
+        DimensionHud,
+        Node {
             position_type: PositionType::Absolute,
             bottom: px(12),
             left: px(12),
             ..default()
-        })
-        .with_child(Text::new(concat!(
-            "Move the camera with your mouse.\n",
-            "Move with ZQSD.\n"
-        )));
+        },
+        Text::new(""),
+    ));
 }
 
 fn player_movement(
@@ -311,34 +334,37 @@ fn grab_cursor(
 }
 
 fn interact_with_cube(
-    mut commands: Commands,
     player: Single<(&Transform, &CameraSensitivity), With<Player>>,
     cube: Single<(Entity, &Transform, &Collider), With<Cube>>,
     interaction: Res<ButtonInput<KeyCode>>,
+    prompt: Single<(&mut Node, &mut Text), (With<InteractionPrompt>, Without<DimensionHud>)>,
+    mut active: ResMut<ActiveDimension>,
+    hud: Single<&mut Text, (With<DimensionHud>, Without<InteractionPrompt>)>,
 ) {
     let (player_transform, _) = player.into_inner();
-    let (cube_entity, cube_transform, _) = cube.into_inner();
+    let (_cube_entity, cube_transform, _) = cube.into_inner();
     let player_position = player_transform.translation;
     let cube_position = cube_transform.translation;
 
     let distance = (player_position - cube_position).length();
 
-    if distance < 2.0 {
-        commands
-            .spawn((
-                InteractionPrompt,
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(12),
-                    right: px(12),
-                    display: Display::None,
-                    ..default()
-                },
-            ))
-            .with_child(Text::new(""));
+    let (mut node, mut text) = prompt.into_inner();
 
+    if distance < 2.0 {
+        node.display = Display::Flex;
+        *text = Text::new("Press F to interact");
         if interaction.just_pressed(KeyCode::KeyF) {
-            commands.entity(cube_entity.entity()).despawn();
+            active.0 = match active.0 {
+                Dimension::Reality => Dimension::Architecturale,
+                Dimension::Architecturale => Dimension::Reality,
+            };
+            *hud.into_inner() = Text::new(match active.0 {
+                Dimension::Reality => "Dimension: Réalité",
+                Dimension::Architecturale => "Dimension: Architecturale",
+            });
         }
+    } else {
+        node.display = Display::None;
+        *text = Text::new("");
     }
 }
