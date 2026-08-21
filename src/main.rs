@@ -21,7 +21,10 @@ fn main() {
             PhysicsDebugPlugin,
         ))
         .add_systems(Startup, (spawn_view_model, spawn_world_model))
-        .add_systems(Update, (look_player, grab_cursor, interact_with_cube))
+        .add_systems(
+            Update,
+            (look_player, grab_cursor, interact_with_dimension_cube),
+        )
         .add_systems(FixedUpdate, player_movement)
         .init_resource::<ActiveDimension>()
         .run();
@@ -84,17 +87,30 @@ enum Dimension {
 #[derive(Resource, Default)]
 struct ActiveDimension(Dimension);
 
+#[derive(Component)]
+struct DimensionCubeViewModel;
+
+#[derive(Component)]
+struct Ground;
+
+#[derive(Component)]
+struct Wall;
+
 const GRAVITY: f32 = 20.0;
 
 const VIEW_MODEL_RENDER_LAYER: usize = 1;
+
+const ROOM_SIZE: f32 = 30.0;
+const WALL_HEIGHT: f32 = 6.0;
+const WALL_THICKNESS: f32 = 0.5;
 
 fn spawn_view_model(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let arm = meshes.add(Cuboid::new(0.1, 0.1, 0.5));
-    let arm_material = materials.add(Color::from(tailwind::TEAL_200));
+    let cube_mesh = meshes.add(Cuboid::new(0.08, 0.08, 0.08));
+    let cube_material = materials.add(Color::from(tailwind::BLUE_300));
 
     commands.spawn((
         Player,
@@ -132,8 +148,9 @@ fn spawn_view_model(
                 RenderLayers::layer(VIEW_MODEL_RENDER_LAYER),
             ),
             (
-                Mesh3d(arm),
-                MeshMaterial3d(arm_material),
+                DimensionCubeViewModel,
+                Mesh3d(cube_mesh),
+                MeshMaterial3d(cube_material),
                 Transform::from_xyz(0.2, -0.1, -0.25),
                 RenderLayers::layer(VIEW_MODEL_RENDER_LAYER),
                 NotShadowCaster,
@@ -147,18 +164,33 @@ fn spawn_world_model(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let floor = meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(10.0)));
-    let cube = meshes.add(Cuboid::new(2.0, 1.0, 1.0));
-    let material = materials.add(Color::from(tailwind::RED_300));
-    let cube_material = materials.add(Color::from(tailwind::BLUE_300));
+    let floor_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.28, 0.30, 0.33),
+        perceptual_roughness: 0.5,
+        ..default()
+    });
+
+    let wall_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.58, 0.60, 0.55),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+
+    let floor_size = Vec3::new(ROOM_SIZE, WALL_THICKNESS, ROOM_SIZE);
+    let floor = meshes.add(Plane3d::new(Vec3::Y, Vec2::splat(30.0)));
 
     commands.spawn((
+        Name::new("floor"),
+        Ground,
         RigidBody::Static,
-        Collider::cuboid(20.0, 0.1, 20.0),
+        Collider::cuboid(floor_size.x, floor_size.y, floor_size.z),
         Mesh3d(floor),
-        MeshMaterial3d(material.clone()),
+        MeshMaterial3d(floor_material.clone()),
+        Transform::from_xyz(0.0, -WALL_THICKNESS / 2.0, 0.0),
     ));
 
+    let cube = meshes.add(Cuboid::new(2.0, 1.0, 1.0));
+    let cube_material = materials.add(Color::from(tailwind::BLUE_300));
     commands.spawn((
         Cube,
         RigidBody::Static,
@@ -167,6 +199,59 @@ fn spawn_world_model(
         MeshMaterial3d(cube_material.clone()),
         Transform::from_xyz(0.0, 0.25, -3.0),
     ));
+
+    let half_room_size = ROOM_SIZE / 2.0;
+
+    let walls: [(&str, Vec3, Vec3); 4] = [
+        (
+            "wall_north",
+            Vec3::new(ROOM_SIZE + 2.0 * 0.5, WALL_HEIGHT, WALL_THICKNESS),
+            Vec3::new(
+                0.0,
+                WALL_HEIGHT / 2.0,
+                -half_room_size - WALL_THICKNESS / 2.0,
+            ),
+        ),
+        (
+            "wall_south",
+            Vec3::new(ROOM_SIZE + 2.0 * 0.5, WALL_HEIGHT, WALL_THICKNESS),
+            Vec3::new(
+                0.0,
+                WALL_HEIGHT / 2.0,
+                half_room_size + WALL_THICKNESS / 2.0,
+            ),
+        ),
+        (
+            "wall_east",
+            Vec3::new(WALL_THICKNESS, WALL_HEIGHT, ROOM_SIZE),
+            Vec3::new(
+                -half_room_size - WALL_THICKNESS / 2.0,
+                WALL_HEIGHT / 2.0,
+                0.0,
+            ),
+        ),
+        (
+            "wall_west",
+            Vec3::new(WALL_THICKNESS, WALL_HEIGHT, ROOM_SIZE),
+            Vec3::new(
+                half_room_size + WALL_THICKNESS / 2.0,
+                WALL_HEIGHT / 2.0,
+                0.0,
+            ),
+        ),
+    ];
+
+    for (name, size, position) in walls {
+        commands.spawn((
+            Name::new(name),
+            Wall,
+            RigidBody::Static,
+            Collider::cuboid(size.x, size.y, size.z),
+            Mesh3d(meshes.add(Cuboid::from_size(size))),
+            MeshMaterial3d(wall_material.clone()),
+            Transform::from_translation(position),
+        ));
+    }
 
     commands.spawn((
         InteractionPrompt,
@@ -218,7 +303,7 @@ fn player_movement(
 
     let dt = time.delta_secs();
 
-    // Direction horizontal
+    // horizontal
     let mut direction = Vec3::ZERO;
 
     if input.pressed(KeyCode::KeyW) {
@@ -241,12 +326,21 @@ fn player_movement(
 
     player_velocity.linear.x = 0.0;
     player_velocity.linear.z = 0.0;
+
+    //run
+    let speed = player_speed.0
+        * if input.pressed(KeyCode::ShiftLeft) {
+            2.0
+        } else {
+            1.0
+        };
+
     if direction != Vec3::ZERO {
-        player_velocity.linear.x = direction.normalize().x * player_speed.0;
-        player_velocity.linear.z = direction.normalize().z * player_speed.0;
+        player_velocity.linear.x = direction.normalize().x * speed;
+        player_velocity.linear.z = direction.normalize().z * speed;
     }
 
-    //sol
+    //ground
     const GROUND_RAY_LENGTH: f32 = 0.3;
     const FEET_OFFSET: f32 = 1.0;
 
@@ -264,7 +358,7 @@ fn player_movement(
         )
         .is_some();
 
-    //saut
+    //jump
     if on_ground {
         player_velocity.linear.y = 0.0;
         if input.just_pressed(KeyCode::Space) {
@@ -333,38 +427,43 @@ fn grab_cursor(
     }
 }
 
-fn interact_with_cube(
-    player: Single<(&Transform, &CameraSensitivity), With<Player>>,
-    cube: Single<(Entity, &Transform, &Collider), With<Cube>>,
+fn interact_with_dimension_cube(
+    mut cube: Single<&mut Transform, With<DimensionCubeViewModel>>,
     interaction: Res<ButtonInput<KeyCode>>,
-    prompt: Single<(&mut Node, &mut Text), (With<InteractionPrompt>, Without<DimensionHud>)>,
     mut active: ResMut<ActiveDimension>,
     hud: Single<&mut Text, (With<DimensionHud>, Without<InteractionPrompt>)>,
+    mut wall: Query<(Entity, &Name, &mut Visibility), With<Wall>>,
+    mut commands: Commands,
 ) {
-    let (player_transform, _) = player.into_inner();
-    let (_cube_entity, cube_transform, _) = cube.into_inner();
-    let player_position = player_transform.translation;
-    let cube_position = cube_transform.translation;
+    if interaction.just_pressed(KeyCode::KeyE) {
+        cube.rotate_x(FRAC_PI_2);
+        active.0 = match active.0 {
+            Dimension::Reality => Dimension::Architecturale,
+            Dimension::Architecturale => Dimension::Reality,
+        };
+        *hud.into_inner() = Text::new(match active.0 {
+            Dimension::Reality => "Dimension: Realite",
+            Dimension::Architecturale => "Dimension: Architecturale",
+        });
 
-    let distance = (player_position - cube_position).length();
-
-    let (mut node, mut text) = prompt.into_inner();
-
-    if distance < 2.0 {
-        node.display = Display::Flex;
-        *text = Text::new("Press F to interact");
-        if interaction.just_pressed(KeyCode::KeyF) {
-            active.0 = match active.0 {
-                Dimension::Reality => Dimension::Architecturale,
-                Dimension::Architecturale => Dimension::Reality,
-            };
-            *hud.into_inner() = Text::new(match active.0 {
-                Dimension::Reality => "Dimension: Réalité",
-                Dimension::Architecturale => "Dimension: Architecturale",
-            });
+        for (_, name, mut visibility) in &mut wall {
+            if name.as_str() == "wall_east" {
+                *visibility = if active.0 == Dimension::Architecturale {
+                    Visibility::Hidden
+                } else {
+                    Visibility::Inherited
+                };
+            }
         }
-    } else {
-        node.display = Display::None;
-        *text = Text::new("");
+
+        for (entity, name, _) in &mut wall {
+            if name.as_str() == "wall_east" {
+                if active.0 == Dimension::Architecturale {
+                    commands.entity(entity).insert(ColliderDisabled);
+                } else {
+                    commands.entity(entity).remove::<ColliderDisabled>();
+                }
+            }
+        }
     }
 }
